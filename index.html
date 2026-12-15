@@ -265,37 +265,52 @@ const mouthBuf = document.createElement('canvas'); mouthBuf.width = L.mouthW; mo
 
 function softRim(cx, cy, w, h) {
   fx.save();
-  fx.filter = 'blur(16px)';
-  fx.fillStyle = 'rgba(55,14,6,0.55)';
+  fx.shadowColor = 'rgba(55,14,6,0.7)';
+  fx.shadowBlur = 18;
+  fx.fillStyle = 'rgba(55,14,6,0.9)';
   fx.beginPath();
-  fx.ellipse(cx, cy + 6, w / 2 + 6, h / 2 + 6, 0, 0, Math.PI * 2);
+  fx.ellipse(cx, cy + 4, w / 2, h / 2, 0, 0, Math.PI * 2);
   fx.fill();
   fx.restore();
 }
 
-function patch(buf, cx, cy, src, roll) {
+function patchPoly(buf, cx, cy, pts, key, srcFactor, s, roll) {
   const w = buf.width, h = buf.height;
+  const E = POLY[key];
+  let sx = 0, sy = 0;
+  for (const p of pts) { sx += p.x; sy += p.y; }
+  const c = { x: sx / pts.length, y: sy / pts.length };
+  const k = w / (srcFactor * s);
+  const cr = Math.cos(-roll), sr = Math.sin(-roll);
+  const mp = pts.map(p => {
+    const dx = p.x - c.x, dy = p.y - c.y;
+    const rx = (dx * cr - dy * sr) * k * E.ex, ry = (dx * sr + dy * cr) * k * E.ey;
+    return { x: w / 2 - rx, y: h / 2 + ry };
+  });
   const pg = buf.getContext('2d');
   pg.clearRect(0, 0, w, h);
   pg.save();
   pg.translate(w / 2, h / 2);
   pg.scale(-1, 1);
   pg.rotate(-roll);
-  const k = w / src.w;
   pg.scale(k, k);
-  pg.drawImage(video, -src.x, -src.y);
+  pg.drawImage(video, -c.x, -c.y);
   pg.restore();
   pg.save();
   pg.globalCompositeOperation = 'destination-in';
-  pg.translate(w / 2, h / 2);
-  pg.scale(1, h / w);
-  const gr = pg.createRadialGradient(0, 0, w * 0.34, 0, 0, w * 0.5);
-  gr.addColorStop(0, 'rgba(255,255,255,1)');
-  gr.addColorStop(1, 'rgba(255,255,255,0)');
-  pg.fillStyle = gr;
-  pg.fillRect(-w / 2, -w / 2, w, w);
+  pg.shadowColor = '#ffffff';
+  pg.shadowBlur = 5;
+  pg.fillStyle = '#ffffff';
+  smoothPath(pg, mp);
+  pg.fill();
   pg.restore();
-  softRim(cx, cy, w * 0.92, h * 0.92);
+  fx.save();
+  fx.shadowColor = 'rgba(55,14,6,0.75)';
+  fx.shadowBlur = 20;
+  fx.fillStyle = 'rgba(55,14,6,0.9)';
+  smoothPath(fx, mp.map(p => ({ x: p.x + cx - w / 2, y: p.y + cy - h / 2 + 3 })));
+  fx.fill();
+  fx.restore();
   fx.drawImage(buf, cx - w / 2, cy - h / 2);
 }
 
@@ -402,15 +417,30 @@ async function ensureCamera() {
   return camReady;
 }
 
-const EYE_A = [33,7,163,144,145,153,154,155,133,173,157,158,159,160,161,246,70,63,105,66,107];
-const EYE_B = [362,382,381,380,374,373,390,249,263,466,388,387,386,385,384,398,300,293,334,296,336];
-const LIPS = [61,146,91,181,84,17,314,405,321,375,291,409,270,269,267,0,37,39,40,185];
-const sm = { ax: 0, ay: 0, bx: 0, by: 0, mx: 0, my: 0, s: 0, roll: 0, init: false };
+const POLY = {
+  A: { idx: [33,246,161,160,159,158,157,173,133,155,154,153,145,144,163,7], ex: 1.18, ey: 1.5 },
+  B: { idx: [263,466,388,387,386,385,384,398,362,382,381,380,374,373,390,249], ex: 1.18, ey: 1.5 },
+  M: { idx: [61,185,40,39,37,0,267,269,270,409,291,375,321,405,314,17,84,181,91,146], ex: 1.08, ey: 1.12 }
+};
+const sm = { A: null, B: null, M: null, s: 0, roll: 0, init: false };
 
-function centerOf(lm, idx, vw, vh) {
-  let x = 0, y = 0;
-  for (const i of idx) { x += lm[i].x; y += lm[i].y; }
-  return { x: x / idx.length * vw, y: y / idx.length * vh };
+function smoothPoly(key, lm, vw, vh, t) {
+  const cur = POLY[key].idx.map(i => ({ x: lm[i].x * vw, y: lm[i].y * vh }));
+  sm[key] = sm[key] ? sm[key].map((p, n) => ({ x: lerp(p.x, cur[n].x, t), y: lerp(p.y, cur[n].y, t) })) : cur;
+  return sm[key];
+}
+
+function smoothPath(g, pts) {
+  const n = pts.length;
+  const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const m0 = mid(pts[n - 1], pts[0]);
+  g.beginPath();
+  g.moveTo(m0.x, m0.y);
+  for (let i = 0; i < n; i++) {
+    const m = mid(pts[i], pts[(i + 1) % n]);
+    g.quadraticCurveTo(pts[i].x, pts[i].y, m.x, m.y);
+  }
+  g.closePath();
 }
 
 const raw = { x: 0, y: 0, z: 0, px: 0, py: 0, pz: 0 };
@@ -423,23 +453,19 @@ function handle(res) {
   faceSeen = true;
   const lm = res.faceLandmarks[0];
   const vw = video.videoWidth, vh = video.videoHeight;
-  const a = centerOf(lm, EYE_A, vw, vh), b = centerOf(lm, EYE_B, vw, vh), m = centerOf(lm, LIPS, vw, vh);
+  const t = sm.init ? 0.6 : 1;
+  sm.init = true;
+  const ptsA = smoothPoly('A', lm, vw, vh, t), ptsB = smoothPoly('B', lm, vw, vh, t), ptsM = smoothPoly('M', lm, vw, vh, t);
   const c1 = { x: lm[33].x * vw, y: lm[33].y * vh }, c2 = { x: lm[263].x * vw, y: lm[263].y * vh };
   const s = Math.hypot(c2.x - c1.x, c2.y - c1.y);
   const roll = Math.atan2(c2.y - c1.y, c2.x - c1.x);
-  const t = sm.init ? 0.55 : 1;
-  sm.init = true;
-  sm.ax = lerp(sm.ax, a.x, t); sm.ay = lerp(sm.ay, a.y, t);
-  sm.bx = lerp(sm.bx, b.x, t); sm.by = lerp(sm.by, b.y, t);
-  sm.mx = lerp(sm.mx, m.x, t); sm.my = lerp(sm.my, m.y, t);
-  sm.s = lerp(sm.s, s, t); sm.roll = lerp(sm.roll, roll, t);
+  sm.s = sm.s ? lerp(sm.s, s, t) : s;
+  sm.roll = lerp(sm.roll, roll, t);
 
   fx.clearRect(0, 0, TW, TH);
-  const ew = 0.6 * sm.s, eh = ew * L.eyeH / L.eyeW;
-  const mw = 0.8 * sm.s, mh = mw * L.mouthH / L.mouthW;
-  patch(eyeBuf, L.eyeLX, L.eyeY, { x: sm.bx, y: sm.by, w: ew, h: eh }, sm.roll);
-  patch(eyeBuf, L.eyeRX, L.eyeY, { x: sm.ax, y: sm.ay, w: ew, h: eh }, sm.roll);
-  patch(mouthBuf, TW / 2, L.mouthY, { x: sm.mx, y: sm.my, w: mw, h: mh }, sm.roll);
+  patchPoly(eyeBuf, L.eyeLX, L.eyeY, ptsB, 'B', 0.42, sm.s, sm.roll);
+  patchPoly(eyeBuf, L.eyeRX, L.eyeY, ptsA, 'A', 0.42, sm.s, sm.roll);
+  patchPoly(mouthBuf, TW / 2, L.mouthY, ptsM, 'M', 0.78, sm.s, sm.roll);
   faceTex.needsUpdate = true;
 
   if (res.facialTransformationMatrixes && res.facialTransformationMatrixes.length) {
