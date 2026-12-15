@@ -39,7 +39,7 @@ body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 <button id="ptoggle" style="position:fixed;right:12px;top:12px;z-index:5;background:rgba(20,20,20,.85);color:#eee;border:1px solid #555;border-radius:8px;padding:8px 12px;font-size:13px">Painel</button>
 <button id="hold" style="position:fixed;right:12px;bottom:18px;z-index:5;background:rgba(20,20,20,.85);color:#eee;border:1px solid #555;border-radius:50px;padding:16px 20px;font-size:14px;touch-action:none;user-select:none;-webkit-user-select:none">Segure: boca</button>
 <div id="panel">
-  <h1>Tijolo 3D</h1>
+  <h1>Tijolo 3D · v6</h1>
   <div id="status">Iniciando…</div>
   <div class="row"><label for="src">Controle</label>
     <select id="src"><option value="mouse">Mouse</option><option value="cam">Câmera</option></select></div>
@@ -48,6 +48,7 @@ body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
   <div class="row"><label for="bg">Fundo</label>
     <select id="bg"><option value="#00ff00">Verde (chroma key)</option><option value="transparent">Transparente</option><option value="#1a1a1a">Escuro</option><option value="#8fb8d9">Azul claro</option></select></div>
   <div class="row"><label for="elastic">Elástico</label><input id="elastic" type="range" min="0" max="100" value="55"></div>
+  <div class="row"><label for="bright">Brilho do rosto</label><input id="bright" type="range" min="0" max="100" value="35"></div>
   <div class="row"><label for="gain">Giro da cabeça</label><input id="gain" type="range" min="50" max="200" value="120"></div>
   <div class="row"><label for="move">Movimento</label><input id="move" type="range" min="0" max="100" value="50"></div>
   <div class="row"><label><input type="checkbox" id="shadow" checked> Sombra no chão</label></div>
@@ -75,7 +76,7 @@ const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, alph
 renderer.setPixelRatio(Math.min(devicePixelRatio * 1.25, 2.5));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
+renderer.toneMappingExposure = 0.85;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.setClearColor(0x000000, 0);
@@ -83,14 +84,14 @@ renderer.setClearColor(0x000000, 0);
 const scene = new THREE.Scene();
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.55;
+scene.environmentIntensity = 0.35;
 
 const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 60);
 camera.position.set(0, 0.7, 8.5);
 camera.lookAt(0, -0.05, 0);
 
 scene.add(new THREE.HemisphereLight(0xfff3e6, 0x6a3a2a, 0.5));
-const sun = new THREE.DirectionalLight(0xfff1e0, 2.4);
+const sun = new THREE.DirectionalLight(0xfff1e0, 1.9);
 sun.position.set(2.6, 4.2, 5);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -128,7 +129,7 @@ function noiseCanvas(size, base, speck, count, gray) {
   }
   return c;
 }
-const colorCanvas = noiseCanvas(512, '#cf5538', r => r < 0.5 ? 'rgba(85,28,14,' + Math.random() * 0.18 + ')' : 'rgba(255,196,160,' + Math.random() * 0.15 + ')', 9000);
+const colorCanvas = noiseCanvas(512, '#bf4326', r => r < 0.5 ? 'rgba(85,28,14,' + Math.random() * 0.18 + ')' : 'rgba(255,196,160,' + Math.random() * 0.15 + ')', 9000);
 {
   const g = colorCanvas.getContext('2d');
   for (let i = 0; i < 26; i++) {
@@ -296,6 +297,14 @@ function patchPoly(buf, cx, cy, pts, key, srcFactor, s, roll) {
   pg.scale(k, k);
   pg.drawImage(video, -c.x, -c.y);
   pg.restore();
+  const br = $('bright').value / 100;
+  if (br > 0) {
+    pg.save();
+    pg.globalCompositeOperation = 'lighter';
+    pg.globalAlpha = br;
+    pg.drawImage(buf, 0, 0);
+    pg.restore();
+  }
   pg.save();
   pg.globalCompositeOperation = 'destination-in';
   pg.shadowColor = '#ffffff';
@@ -305,8 +314,8 @@ function patchPoly(buf, cx, cy, pts, key, srcFactor, s, roll) {
   pg.fill();
   pg.restore();
   fx.save();
-  fx.shadowColor = 'rgba(55,14,6,0.75)';
-  fx.shadowBlur = 20;
+  fx.shadowColor = 'rgba(55,14,6,0.5)';
+  fx.shadowBlur = 12;
   fx.fillStyle = 'rgba(55,14,6,0.9)';
   smoothPath(fx, mp.map(p => ({ x: p.x + cx - w / 2, y: p.y + cy - h / 2 + 3 })));
   fx.fill();
@@ -568,7 +577,7 @@ function resize() {
   const w = innerWidth, h = innerHeight;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
-  const need = Math.max(H * 1.95, 4.6 / camera.aspect);
+  const need = Math.max(H * 1.95, 3.4 / camera.aspect);
   camera.fov = 2 * Math.atan(need / 2 / camera.position.z) * 180 / Math.PI;
   camera.updateProjectionMatrix();
 }
